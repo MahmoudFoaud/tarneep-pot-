@@ -1,5 +1,5 @@
 import type { Card, Suit, PlayerPosition, Bid } from '../types';
-import { SUITS, RANKS, RANK_VALUES } from '../types';
+import { SUITS, RANKS, RANK_VALUES, groupCardsBySuit } from '../types';
 
 export interface BiddingRecommendation {
   suggestedTricks: number;
@@ -10,12 +10,9 @@ export interface BiddingRecommendation {
 
 // Calculate hand strength for bidding
 function analyzeHand(hand: Card[]): {
-  highCards: number; // A, K, Q, J, 10
+  highCards: number; // A, K
   aces: number;
   kings: number;
-  queens: number;
-  jacks: number;
-  tens: number;
   suitCounts: Record<Suit, number>;
   suitStrengths: Record<Suit, number>;
   voids: number;
@@ -30,9 +27,6 @@ function analyzeHand(hand: Card[]): {
   let highCards = 0;
   let aces = 0;
   let kings = 0;
-  let queens = 0;
-  let jacks = 0;
-  let tens = 0;
   let voids = 0;
   let singletons = 0;
 
@@ -46,9 +40,6 @@ function analyzeHand(hand: Card[]): {
     }
     if (card.rank === 'A') aces++;
     if (card.rank === 'K') kings++;
-    if (card.rank === 'Q') queens++;
-    if (card.rank === 'J') jacks++;
-    if (card.rank === '10') tens++;
   }
   
   // Count voids and singletons
@@ -57,150 +48,133 @@ function analyzeHand(hand: Card[]): {
     else if (suitCounts[suit] === 1) singletons++;
   }
 
-  return { highCards, aces, kings, queens, jacks, tens, suitCounts, suitStrengths, voids, singletons };
+  return { highCards, aces, kings, suitCounts, suitStrengths, voids, singletons };
 }
 
-// Determine best trump suit based on hand
-function findBestTrump(
-  suitCounts: Record<Suit, number>,
-  suitStrengths: Record<Suit, number>,
-  aces: number,
-  kings: number
-): { suit: Suit; strength: number } {
-  const suitScores: { suit: Suit; score: number }[] = [];
+// Determine best trump suit based on simulation
+function findBestTrump(hand: Card[]): { suit: Suit; tricks: number } {
+  let bestSuit: Suit = 'spades';
+  let bestTricks = 0;
 
   for (const suit of SUITS) {
-    let score = 0;
-    const count = suitCounts[suit];
-    const strength = suitStrengths[suit];
-
-    // Number of cards in suit
-    score += count * 2;
-    
-    // Strength of cards
-    score += strength * 0.5;
-    
-    // Having Ace is valuable
-    // (We can't check directly, but high strength usually indicates it)
-    
-    // Long suits are good for trump (exponential points for more cards)
-    if (count >= 6) score += 12;
-    else if (count >= 5) score += 8;
-    else if (count >= 4) score += 5;
-    else if (count >= 3) score += 2;
-    else if (count <= 1) score -= 3;
-
-    suitScores.push({ suit, score });
+    const tricks = simulateTricks(hand, suit);
+    if (tricks > bestTricks) {
+      bestTricks = tricks;
+      bestSuit = suit;
+    }
   }
 
-  suitScores.sort((a, b) => b.score - a.score);
-  return { suit: suitScores[0].suit, strength: suitScores[0].score };
+  return { suit: bestSuit, tricks: bestTricks };
 }
 
-  // Estimate tricks based on hand analysis
-  function estimateTricks(
-    hand: Card[],
-    suitCounts: Record<Suit, number>,
-    highCards: number,
-    aces: number,
-    kings: number,
-    queens: number,
-    jacks: number,
-    tens: number,
-    voids: number,
-    singletons: number,
-    bestTrump: Suit
-  ): number {
-    let estimatedTricks = 0;
+// Simulate tricks based on actual trick-taking potential
+function simulateTricks(hand: Card[], trumpSuit: Suit): number {
+  const grouped = groupCardsBySuit(hand);
+  const trumps = grouped[trumpSuit].sort((a, b) => RANK_VALUES[b.rank] - RANK_VALUES[a.rank]);
+  const numTrumps = trumps.length;
 
-    // Count high cards in trump suit separately - they are more valuable
-    const trumpAces = hand.filter(c => c.suit === bestTrump && c.rank === 'A').length;
-    const trumpKings = hand.filter(c => c.suit === bestTrump && c.rank === 'K').length;
-    const trumpQueens = hand.filter(c => c.suit === bestTrump && c.rank === 'Q').length;
-    const trumpJacks = hand.filter(c => c.suit === bestTrump && c.rank === 'J').length;
-    const trumpTens = hand.filter(c => c.suit === bestTrump && c.rank === '10').length;
+  let playerTricks = 0;
 
-    // Trump suit high cards are almost guaranteed winners
-    estimatedTricks += trumpAces * 1.2;
-    estimatedTricks += trumpKings * 1.0;
-    estimatedTricks += trumpQueens * 0.8;
-    estimatedTricks += trumpJacks * 0.6;
-    estimatedTricks += trumpTens * 0.4;
+  // === TRUMP SUIT SIMULATION ===
+  // Count "master" trumps (all higher trumps are in our hand)
+  let trumpMasters = 0;
+  for (let i = 0; i < trumps.length; i++) {
+    const card = trumps[i];
+    const higherInOurHand = i; // Higher trumps we have (since sorted desc)
+    const higherTotal = 14 - RANK_VALUES[card.rank]; // Total higher trumps in deck
+    const higherOutside = higherTotal - higherInOurHand;
 
-    // Non-trump high cards are less valuable
-    estimatedTricks += (aces - trumpAces) * 1.0;
-    estimatedTricks += (kings - trumpKings) * 0.7;
-    estimatedTricks += (queens - trumpQueens) * 0.4;
-    estimatedTricks += (jacks - trumpJacks) * 0.2;
-    estimatedTricks += (tens - trumpTens) * 0.1;
+    if (higherOutside <= 0) {
+      trumpMasters++;
+    }
+  }
 
-    // Long suits give huge advantage, especially in trump
-    for (const suit of SUITS) {
-      const count = suitCounts[suit];
-      const isTrump = suit === bestTrump;
-      
-      if (count >= 6) {
-        estimatedTricks += isTrump ? 4.0 : 1.5; // 6 card trump is massive advantage
-      } else if (count >= 5) {
-        estimatedTricks += isTrump ? 2.5 : 1.5;
-      } else if (count >= 4) {
-        estimatedTricks += isTrump ? 1.5 : 0.8;
-      } else if (count >= 3) {
-        estimatedTricks += isTrump ? 0.8 : 0.3;
+  // Masters are guaranteed winners
+  playerTricks += trumpMasters;
+
+  // Non-master trumps might win if we have length to draw out higher ones
+  const nonMasterTrumps = numTrumps - trumpMasters;
+  if (numTrumps >= 6) {
+    playerTricks += nonMasterTrumps * 0.7;
+  } else if (numTrumps >= 5) {
+    playerTricks += nonMasterTrumps * 0.5;
+  } else if (numTrumps >= 4) {
+    playerTricks += nonMasterTrumps * 0.3;
+  } else {
+    playerTricks += nonMasterTrumps * 0.1;
+  }
+
+  // === NON-TRUMP SUIT SIMULATION ===
+  let ruffOpportunities = 0;
+
+  for (const suit of SUITS) {
+    if (suit === trumpSuit) continue;
+
+    const cards = grouped[suit].sort((a, b) => RANK_VALUES[b.rank] - RANK_VALUES[a.rank]);
+    const count = cards.length;
+
+    if (count === 0) {
+      // Void - definite ruff opportunity
+      ruffOpportunities += 1;
+    } else if (count === 1) {
+      // Singleton: play it, then ruff when suit is led
+      ruffOpportunities += 0.8;
+
+      // The singleton might be an Ace
+      if (cards[0].rank === 'A') {
+        playerTricks += 1;
+      }
+    } else {
+      // Multiple cards
+      if (cards[0].rank === 'A') {
+        playerTricks += 0.95; // Ace wins (might get trumped, but rare)
+
+        // With AK, both are winners
+        if (count >= 2 && cards[1].rank === 'K') {
+          playerTricks += 0.9;
+        }
+
+        // With length, might establish more winners
+        if (count >= 5) {
+          playerTricks += (count - 2) * 0.25;
+        }
+      } else if (cards[0].rank === 'K' && count >= 2) {
+        // King with some length - might win if Ace is played or with partner
+        playerTricks += 0.3;
       }
     }
+  }
 
-    // Voids and singletons are great for trumping
-    estimatedTricks += voids * 1.0;
-    estimatedTricks += singletons * 0.5;
+  // === RUFFING SIMULATION ===
+  // Estimate trumps used for winning trump tricks
+  const trumpsForWinning = Math.min(numTrumps, Math.ceil(playerTricks));
+  const trumpsForRuffing = Math.max(0, numTrumps - trumpsForWinning);
+  const ruffTricks = Math.min(ruffOpportunities, trumpsForRuffing);
 
-    // Assume teammate (North) will contribute at least 1 guaranteed trick
-    estimatedTricks += 1.0;
+  // Success rate depends on trump quality
+  const hasHighTrump = trumps.some(t => RANK_VALUES[t.rank] >= 11);
+  const ruffSuccessRate = hasHighTrump ? 0.8 : 0.6;
+  playerTricks += ruffTricks * ruffSuccessRate;
 
-    // Bonus for sequential high cards (AKQ sequences)
-    // These guarantee taking multiple tricks and drawing opponent trumps
-    for (const suit of SUITS) {
-      const suitCards = hand.filter(c => c.suit === suit);
-      const cardRanks = suitCards.map(c => RANK_VALUES[c.rank]);
-      const isTrump = suit === bestTrump;
-      
-      // Check for sequences
-      const hasAce = cardRanks.includes(14);
-      const hasKing = cardRanks.includes(13);
-      const hasQueen = cardRanks.includes(12);
-      const hasJack = cardRanks.includes(11);
-      
-      let sequenceBonus = 0;
-      if (hasAce && hasKing && hasQueen) sequenceBonus += 3.0; // AKQ sequence
-      else if (hasAce && hasKing) sequenceBonus += 1.5; // AK sequence
-      else if (hasKing && hasQueen) sequenceBonus += 1.0; // KQ sequence
-      else if (hasAce && hasQueen) sequenceBonus += 0.8; // AQ sequence
+  // === PARTNER CONTRIBUTION ===
+  // Partner expected to contribute 1-2 tricks depending on our hand strength
+  const partnerTricks = Math.max(1, 2.5 - playerTricks * 0.15);
 
-      // Sequences are MUCH more powerful in trump suit
-      if (isTrump) {
-        sequenceBonus *= 1.5;
-      }
-      
-      estimatedTricks += sequenceBonus;
-    }
+  const totalTricks = playerTricks + partnerTricks;
 
-  // Base estimate: average hand should bid around 7-8
-  
   // Round to nearest integer
-  const rounded = Math.round(estimatedTricks);
-  
+  const rounded = Math.round(totalTricks);
+
   // Most hands should bid at least 7 (weak hands pass)
-  // Only pass if truly weak (< 3.5 estimated tricks)
   if (rounded < 4) {
     return 0; // Pass - very weak hand
   }
-  
-  // For borderline hands (4-6 tricks), suggest minimum bid
-  // The user can always choose to pass
+
+  // For borderline hands, suggest minimum bid
   if (rounded >= 4 && rounded < 7) {
     return 7; // Minimum bid
   }
-  
+
   // Cap at 13
   return Math.min(rounded, 13);
 }
@@ -213,14 +187,24 @@ export function getBiddingRecommendation(
 ): BiddingRecommendation | null {
   if (hand.length === 0) return null;
 
+  // If someone already bid 13 (Kabbout), bidding is over
+  const hasKabbout = previousBids.some(b => b.tricks === 13);
+  if (hasKabbout) {
+    return {
+      suggestedTricks: 0,
+      confidence: 'high',
+      reasoning: 'Someone bid 13 (Kabbout). Bidding is over - you cannot bid higher.',
+    };
+  }
+
   const analysis = analyzeHand(hand);
-  const { highCards, aces, kings, queens, jacks, tens, suitCounts, suitStrengths, voids, singletons } = analysis;
+  const { highCards, aces, kings, suitCounts, suitStrengths, voids, singletons } = analysis;
   
-  // Find best trump
-  const bestTrump = findBestTrump(suitCounts, suitStrengths, aces, kings);
+  // Find best trump using simulation
+  const bestTrump = findBestTrump(hand);
   
-  // Estimate tricks
-  const estimatedTricks = estimateTricks(hand, suitCounts, highCards, aces, kings, queens, jacks, tens, voids, singletons, bestTrump.suit);
+  // Simulate tricks
+  const estimatedTricks = simulateTricks(hand, bestTrump.suit);
   
   // Get current highest bid
   const validBids = previousBids.filter(b => b.tricks > 0);
@@ -290,7 +274,7 @@ export function getBiddingRecommendation(
   const reasoningParts: string[] = [];
   reasoningParts.push(`You have ${highCards} high cards (A, K, Q)`);
   reasoningParts.push(`${aces} Ace${aces !== 1 ? 's' : ''}, ${kings} King${kings !== 1 ? 's' : ''}`);
-  reasoningParts.push(`Strongest suit is ${bestTrump.suit} with ${suitCounts[bestTrump.suit]} cards`);
+  reasoningParts.push(`Strongest suit is ${bestTrump.suit} with ${suitCounts[bestTrump.suit]} cards (simulated ${bestTrump.tricks} tricks)`);
   
   if (estimatedTricks >= 10) {
     reasoningParts.push('Very strong hand - consider bidding high');

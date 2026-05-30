@@ -97,6 +97,12 @@ export const BiddingPhase: React.FC<BiddingPhaseProps> = ({
     };
     onPlaceBid(bid);
 
+    // If bid is 13 (Kabbout), bidding ends immediately
+    if (inputTricks === 13) {
+      setShowTrumpSelection(true);
+      return;
+    }
+
     // Next player must bid one higher than this bid
     const nextMinimumBid = inputTricks + 1;
 
@@ -175,8 +181,11 @@ export const BiddingPhase: React.FC<BiddingPhaseProps> = ({
   // Count active players (not passed)
   const activePlayersCount = 4 - passedPlayers.size;
   
-  // Bidding continues until only 1 player remains active
-  const biddingComplete = activePlayersCount <= 1;
+  // Check if someone bid 13 (Kabbout) - bidding ends immediately
+  const hasKabbout = bids.some(b => b.tricks === 13);
+  
+  // Bidding continues until only 1 player remains active, or someone bids 13
+  const biddingComplete = activePlayersCount <= 1 || hasKabbout;
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -253,7 +262,7 @@ export const BiddingPhase: React.FC<BiddingPhaseProps> = ({
       )}
 
       {/* Current Turn - Input Bid */}
-      {starter && !biddingComplete && currentInputPlayer && (
+      {starter && !biddingComplete && !showTrumpSelection && currentInputPlayer && (
         <div className="bg-gradient-to-br from-gray-800 to-gray-900 rounded-2xl p-6 shadow-xl border border-gray-700">
           <div className="flex items-center justify-between mb-4">
             <h3 className="text-lg font-semibold text-white">
@@ -338,7 +347,7 @@ export const BiddingPhase: React.FC<BiddingPhaseProps> = ({
       )}
 
       {/* Step 3: Choose Tarneeb */}
-      {biddingComplete && winnerBid && (
+      {(biddingComplete || showTrumpSelection) && winnerBid && (
         <div className="bg-gradient-to-br from-green-900/30 to-green-800/10 rounded-2xl p-6 shadow-xl border border-green-700/30">
           <h3 className="text-lg font-semibold text-white mb-4">Choose Tarneeb Suit</h3>
           
